@@ -551,7 +551,17 @@ function CopyField({ value }: { value: string }) {
   );
 }
 
-function CopyButton({ value }: { value: string }) {
+export function CopyButton({
+  value,
+  ariaLabel = "Copy value",
+  copiedLabel = "Copied",
+  idleLabel = "Copy",
+}: {
+  value: string;
+  ariaLabel?: string;
+  copiedLabel?: string;
+  idleLabel?: string;
+}) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
     "idle",
   );
@@ -569,15 +579,16 @@ function CopyButton({ value }: { value: string }) {
 
   return (
     <button
+      aria-label={ariaLabel}
       className={styles.inspectorIconButton}
       onClick={() => void handleCopy()}
       type="button"
     >
       {copyState === "copied"
-        ? "Copied"
+        ? copiedLabel
         : copyState === "error"
           ? "Failed"
-          : "Copy"}
+          : idleLabel}
     </button>
   );
 }

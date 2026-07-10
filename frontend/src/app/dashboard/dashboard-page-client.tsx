@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { useWorkspaceTheme } from "@/components/app-shell";
+import { buildCurlCommand } from "@/lib/curl";
 import {
   methodOptions,
   statusOptions,
@@ -11,6 +12,7 @@ import {
 import styles from "./dashboard.module.css";
 import {
   ConfirmActionModal,
+  CopyButton,
   DashboardFrame,
   formatDateTime,
   formatTime,
@@ -143,6 +145,8 @@ export function DashboardPageClient() {
       setIsClearModalOpen(false);
     }
   }
+
+  const curlCommand = detail ? buildCurlCommand(detail.request) : null;
 
   return (
     <DashboardFrame errorMessage={errorMessage} theme={theme}>
@@ -384,10 +388,23 @@ export function DashboardPageClient() {
                             {detail.request.method} {detail.request.path}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           <span className={styles.methodPill}>
                             {detail.request.method}
                           </span>
+                          {curlCommand ? (
+                            <CopyButton
+                              ariaLabel={`Copy ${detail.request.method} request as cURL`}
+                              copiedLabel={
+                                curlCommand.bodyOmitted
+                                  ? "Copied without body"
+                                  : "Copied"
+                              }
+                              idleLabel="Copy cURL"
+                              key={detail.id}
+                              value={curlCommand.command}
+                            />
+                          ) : null}
                           <button
                             className={styles.inspectorIconButton}
                             disabled={deletingLogID === detail.id}
