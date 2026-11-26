@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"embed"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -17,7 +16,7 @@ type StaticHandler struct {
 	files http.FileSystem
 }
 
-func NewStaticHandler(source embed.FS) *StaticHandler {
+func NewStaticHandler(source fs.FS) *StaticHandler {
 	subtree, err := fs.Sub(source, "dist")
 	if err != nil {
 		subtree = source
@@ -39,6 +38,10 @@ func (handler *StaticHandler) Serve(c *gin.Context) error {
 		if err != nil {
 			_ = file.Close()
 			return err
+		}
+		if stats.IsDir() {
+			_ = file.Close()
+			continue
 		}
 
 		http.ServeContent(c.Writer, c.Request, candidate, stats.ModTime(), file)

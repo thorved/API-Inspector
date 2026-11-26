@@ -17,6 +17,7 @@ import (
 	"api-inspector/backend/internal/db"
 	"api-inspector/backend/internal/handlers"
 	"api-inspector/backend/internal/logging"
+	"api-inspector/backend/internal/mcpapi"
 	"api-inspector/backend/internal/proxy"
 	"api-inspector/backend/internal/realtime"
 	"api-inspector/backend/internal/watch"
@@ -49,10 +50,17 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 
 	router := handlers.NewRouter(cfg, logger, store, proxyService, hub, watchManager)
+	mcpHandler := mcpapi.NewHandler(cfg.Port, store, logger)
 
 	server := &http.Server{
-		Addr:              cfg.Address,
-		Handler:           router,
+		Addr: cfg.Address,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == mcpapi.Path {
+				mcpHandler.ServeHTTP(w, r)
+				return
+			}
+			router.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 
@@ -80,6 +88,7 @@ func main() {
 
 func printStartupSummary(cfg config.Config) {
 	rootURL := fmt.Sprintf("http://localhost:%d", cfg.Port)
+	mcpURL := fmt.Sprintf("http://127.0.0.1:%d%s", cfg.Port, mcpapi.Path)
 	bodyPreviewLabel := "unlimited"
 	if cfg.BodyPreviewLimit > 0 {
 		bodyPreviewLabel = fmt.Sprintf("%d bytes", cfg.BodyPreviewLimit)
@@ -90,6 +99,7 @@ func printStartupSummary(cfg config.Config) {
 			"  Web UI:          %s\n"+
 			"  API base:        %s/api\n"+
 			"  Proxy base:      %s/proxy/{project-slug}\n"+
+			"  MCP endpoint:    %s\n"+
 			"  Listen address:  %s\n"+
 			"  Settings file:   %s\n"+
 			"  Database file:   %s\n"+
@@ -100,6 +110,7 @@ func printStartupSummary(cfg config.Config) {
 		rootURL,
 		rootURL,
 		rootURL,
+		mcpURL,
 		cfg.Address,
 		displayPath(cfg.SettingsPath),
 		displayPath(cfg.DatabasePath),

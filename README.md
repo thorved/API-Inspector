@@ -66,6 +66,34 @@ Default settings:
 You can edit the file manually or use the new Settings page in the app. Saved
 changes require an app restart before they take effect.
 
+## Inspect captured traffic in Codex
+
+When API-Inspector runs directly on Windows, it automatically serves a local
+Streamable HTTP MCP endpoint on the web port. Any process on the same PC can
+connect directly without a token. The default URL is `http://127.0.0.1:8080/mcp`.
+To change the port, update **Web and MCP port** in Settings, restart API-Inspector,
+and update the URL in Codex. Use the Go backend port during frontend development.
+
+Register the endpoint once from PowerShell:
+
+```powershell
+codex mcp add api-inspector --url http://127.0.0.1:8080/mcp
+```
+
+In the Codex desktop app, you can also open **Settings → MCP servers**, choose
+**Add server**, and enter `api-inspector` and the URL using **Streamable HTTP**.
+Save and restart the app, then use `/mcp` to check the connection.
+
+Codex can call `list_projects`, `list_logs`, `get_log`, and `get_stats` to inspect
+capture metadata such as paths, response statuses, timings, body sizes, and
+media types. The dashboard is where you can see raw headers, query strings,
+payloads, uploaded files, and upstream error messages.
+
+Send traffic through the proxy, then try one of these prompts:
+
+- “Find the latest failed `POST` in `billing` and compare its status and duration with the latest successful request to the same path.”
+- “I just sent another request through the proxy after changing the handler. Find the new capture and tell me whether its status changed.”
+
 ## Release Build
 
 ### Windows executable

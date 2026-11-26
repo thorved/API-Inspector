@@ -115,11 +115,13 @@ export function SettingsPageClient() {
               </h2>
             </div>
             <div className={styles.grid}>
-              <Field htmlFor="settings-port" label="Port">
+              <Field htmlFor="settings-port" label="Web and MCP port">
                 <input
+                  aria-describedby="settings-port-hint"
                   className={styles.field}
                   disabled={isLoading}
                   id="settings-port"
+                  max={65535}
                   min={1}
                   onChange={(event) =>
                     setForm((current) => ({
@@ -130,6 +132,10 @@ export function SettingsPageClient() {
                   type="number"
                   value={form.port}
                 />
+                <p className={styles.fieldHint} id="settings-port-hint">
+                  Local MCP URL after restart{" "}
+                  <code>http://127.0.0.1:{form.port}/mcp</code>
+                </p>
               </Field>
 
               <Field

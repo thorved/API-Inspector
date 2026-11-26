@@ -33,6 +33,19 @@ type LogFilters struct {
 	Limit       int
 }
 
+const (
+	successfulTraffic = "l.error_message = '' AND l.response_status BETWEEN 200 AND 399"
+	failedTraffic     = "(l.error_message != '' OR l.response_status >= 400)"
+)
+
+type TrafficTotals struct {
+	TotalRequests  int64      `json:"totalRequests"`
+	SuccessCount   int64      `json:"successCount"`
+	ErrorCount     int64      `json:"errorCount"`
+	AverageLatency float64    `json:"averageLatencyMs"`
+	LastTrafficAt  *time.Time `json:"lastTrafficAt,omitempty"`
+}
+
 func NewStore(ctx context.Context, cfg config.Config, logger *zap.Logger) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.DatabasePath), 0o755); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
@@ -231,18 +244,9 @@ func (store *Store) ListTrafficLogs(ctx context.Context, filters LogFilters) ([]
 		args = append(args, strings.ToUpper(filters.Method))
 	}
 
-	if filters.Status != "" {
-		switch filters.Status {
-		case "success":
-			conditions = append(conditions, "l.error_message = '' AND l.response_status BETWEEN 200 AND 399")
-		case "error":
-			conditions = append(conditions, "(l.error_message != '' OR l.response_status >= 400)")
-		default:
-			if code, err := strconv.Atoi(filters.Status); err == nil {
-				conditions = append(conditions, "l.response_status = ?")
-				args = append(args, code)
-			}
-		}
+	if condition, statusArgs := trafficStatusFilter(filters.Status); condition != "" {
+		conditions = append(conditions, condition)
+		args = append(args, statusArgs...)
 	}
 
 	if filters.Search != "" {
@@ -305,36 +309,16 @@ func (store *Store) GetStats(ctx context.Context, projectSlug string) (models.St
 		return stats, err
 	}
 
-	where := "1 = 1"
-	args := make([]any, 0)
-	if projectSlug != "" {
-		where = "p.slug = ?"
-		args = append(args, projectSlug)
-	}
-
-	row = store.db.QueryRowContext(ctx, fmt.Sprintf(`
-		SELECT
-			COUNT(*) AS total_requests,
-			COALESCE(SUM(CASE WHEN l.error_message = '' AND l.response_status BETWEEN 200 AND 399 THEN 1 ELSE 0 END), 0) AS success_count,
-			COALESCE(SUM(CASE WHEN l.error_message != '' OR l.response_status >= 400 THEN 1 ELSE 0 END), 0) AS error_count,
-			COALESCE(AVG(l.duration_ms), 0),
-			MAX(l.created_at)
-		FROM traffic_logs l
-		INNER JOIN projects p ON p.id = l.project_id
-		WHERE %s
-	`, where), args...)
-
-	var lastTraffic sql.NullString
-	if err := row.Scan(&stats.TotalRequests, &stats.SuccessCount, &stats.ErrorCount, &stats.AverageLatency, &lastTraffic); err != nil {
+	where, args := trafficProjectCondition(projectSlug)
+	totals, err := store.trafficTotals(ctx, where, args)
+	if err != nil {
 		return stats, err
 	}
-
-	if lastTraffic.Valid && lastTraffic.String != "" {
-		parsed, err := time.Parse(time.RFC3339Nano, lastTraffic.String)
-		if err == nil {
-			stats.LastTrafficAt = &parsed
-		}
-	}
+	stats.TotalRequests = totals.TotalRequests
+	stats.SuccessCount = totals.SuccessCount
+	stats.ErrorCount = totals.ErrorCount
+	stats.AverageLatency = totals.AverageLatency
+	stats.LastTrafficAt = totals.LastTrafficAt
 
 	rows, err := store.db.QueryContext(ctx, fmt.Sprintf(`
 		SELECT
@@ -345,10 +329,10 @@ func (store *Store) GetStats(ctx context.Context, projectSlug string) (models.St
 			l.response_body_binary, l.duration_ms, l.error_message, l.client_ip, l.user_agent, l.created_at
 		FROM traffic_logs l
 		INNER JOIN projects p ON p.id = l.project_id
-		WHERE %s AND (l.error_message != '' OR l.response_status >= 400)
+		WHERE %s AND %s
 		ORDER BY l.id DESC
 		LIMIT 5
-	`, where), args...)
+	`, where, failedTraffic), args...)
 	if err != nil {
 		return stats, err
 	}
@@ -363,6 +347,55 @@ func (store *Store) GetStats(ctx context.Context, projectSlug string) (models.St
 	}
 
 	return stats, rows.Err()
+}
+
+func (store *Store) GetTrafficTotals(ctx context.Context, projectSlug string) (TrafficTotals, error) {
+	where, args := trafficProjectCondition(projectSlug)
+	return store.trafficTotals(ctx, where, args)
+}
+
+func (store *Store) trafficTotals(ctx context.Context, where string, args []any) (TrafficTotals, error) {
+	row := store.db.QueryRowContext(ctx, fmt.Sprintf(`
+		SELECT COUNT(*),
+			COALESCE(SUM(CASE WHEN %s THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN %s THEN 1 ELSE 0 END), 0),
+			COALESCE(AVG(l.duration_ms), 0),
+			MAX(l.created_at)
+		FROM traffic_logs l
+		INNER JOIN projects p ON p.id = l.project_id
+		WHERE %s
+	`, successfulTraffic, failedTraffic, where), args...)
+
+	var totals TrafficTotals
+	var lastTraffic sql.NullString
+	if err := row.Scan(&totals.TotalRequests, &totals.SuccessCount, &totals.ErrorCount, &totals.AverageLatency, &lastTraffic); err != nil {
+		return totals, err
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, lastTraffic.String); err == nil {
+		totals.LastTrafficAt = &parsed
+	}
+	return totals, nil
+}
+
+func trafficProjectCondition(projectSlug string) (string, []any) {
+	if projectSlug != "" {
+		return "p.slug = ?", []any{projectSlug}
+	}
+	return "1 = 1", nil
+}
+
+func trafficStatusFilter(status string) (string, []any) {
+	switch status {
+	case "success":
+		return successfulTraffic, nil
+	case "error":
+		return failedTraffic, nil
+	default:
+		if code, err := strconv.Atoi(status); err == nil {
+			return "l.response_status = ?", []any{code}
+		}
+		return "", nil
+	}
 }
 
 func (store *Store) DeleteTrafficLog(ctx context.Context, id string) error {
