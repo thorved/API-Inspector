@@ -51,7 +51,15 @@ type TrafficLogMetadataFilters struct {
 	PathContains string
 	Cursor       string
 	Limit        int
+	Window       TrafficTimeWindow
 }
+
+type TrafficTimeWindow struct {
+	From *time.Time
+	To   *time.Time
+}
+
+const trafficTimeFormat = "2006-01-02T15:04:05.000000000Z"
 
 const trafficMetadataColumns = `l.id, p.name, p.slug, l.method, l.path, l.response_status,
 	l.duration_ms, l.error_message != '', l.created_at`
@@ -80,27 +88,18 @@ func (store *Store) ListTrafficLogMetadata(ctx context.Context, filters TrafficL
 		limit = 20
 	}
 	limit = min(limit, 50)
-	conditions := []string{"1 = 1"}
-	var args []any
-	if filters.ProjectSlug != "" {
-		conditions = append(conditions, "p.slug = ?")
-		args = append(args, filters.ProjectSlug)
-	}
-	if filters.Method != "" {
-		conditions = append(conditions, "l.method = ?")
-		args = append(args, strings.ToUpper(filters.Method))
-	}
-	if condition, statusArgs := trafficStatusFilter(filters.Status); condition != "" {
-		conditions = append(conditions, condition)
-		args = append(args, statusArgs...)
-	}
-	if filters.PathContains != "" {
-		conditions = append(conditions, "INSTR(LOWER(l.path), LOWER(?)) > 0")
-		args = append(args, filters.PathContains)
-	}
+	conditions, args := trafficMetadataConditions(filters)
 	if filters.Cursor != "" {
 		conditions = append(conditions, "l.id < ?")
 		args = append(args, filters.Cursor)
+	}
+	if filters.Window.From != nil {
+		conditions = append(conditions, "l.captured_at_utc >= ?")
+		args = append(args, filters.Window.From.UTC().Format(trafficTimeFormat))
+	}
+	if filters.Window.To != nil {
+		conditions = append(conditions, "l.captured_at_utc < ?")
+		args = append(args, filters.Window.To.UTC().Format(trafficTimeFormat))
 	}
 
 	query := fmt.Sprintf(`
@@ -130,6 +129,28 @@ func (store *Store) ListTrafficLogMetadata(ctx context.Context, filters TrafficL
 		page.Items = append(page.Items, log)
 	}
 	return page, rows.Err()
+}
+
+func trafficMetadataConditions(filters TrafficLogMetadataFilters) ([]string, []any) {
+	conditions := []string{"1 = 1"}
+	var args []any
+	if filters.ProjectSlug != "" {
+		conditions = append(conditions, "p.slug = ?")
+		args = append(args, filters.ProjectSlug)
+	}
+	if filters.Method != "" {
+		conditions = append(conditions, "l.method = ?")
+		args = append(args, strings.ToUpper(filters.Method))
+	}
+	if condition, statusArgs := trafficStatusFilter(filters.Status); condition != "" {
+		conditions = append(conditions, condition)
+		args = append(args, statusArgs...)
+	}
+	if filters.PathContains != "" {
+		conditions = append(conditions, "INSTR(LOWER(l.path), LOWER(?)) > 0")
+		args = append(args, filters.PathContains)
+	}
+	return conditions, args
 }
 
 func (store *Store) GetTrafficLogMetadata(ctx context.Context, id string) (TrafficLogMetadataDetail, error) {

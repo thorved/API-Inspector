@@ -19,6 +19,7 @@ import (
 	"api-inspector/backend/internal/config"
 	"api-inspector/backend/internal/db"
 	"api-inspector/backend/internal/models"
+	"api-inspector/backend/internal/realtime"
 )
 
 func TestStreamableHTTPTrafficTools(t *testing.T) {
@@ -36,7 +37,10 @@ func TestStreamableHTTPTrafficTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"get_log", "get_stats", "list_logs", "list_projects"}; !slices.Equal(names, want) {
+	if want := []string{
+		"analyze_traffic", "compare_logs", "get_log", "get_log_body", "get_log_exchange", "get_log_headers",
+		"get_log_json_value", "get_log_query_params", "get_stats", "list_logs", "list_projects", "validate_log_contract", "wait_for_capture",
+	}; !slices.Equal(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
 
@@ -172,6 +176,12 @@ func TestMCPRequiresDirectLoopback(t *testing.T) {
 
 func startTestServer(t *testing.T) (*db.Store, *httptest.Server) {
 	t.Helper()
+	store, server, _ := startDebuggingServer(t, realtime.NewHub())
+	return store, server
+}
+
+func startDebuggingServer(t *testing.T, hub *realtime.Hub) (*db.Store, *httptest.Server, string) {
+	t.Helper()
 	cfg := config.Default()
 	cfg.DatabasePath = filepath.Join(t.TempDir(), "traffic.db")
 	logger := zap.NewNop()
@@ -182,10 +192,10 @@ func startTestServer(t *testing.T) (*db.Store, *httptest.Server) {
 	t.Cleanup(func() { _ = store.Close() })
 	server := httptest.NewUnstartedServer(nil)
 	port := server.Listener.Addr().(*net.TCPAddr).Port
-	server.Config.Handler = NewHandler(port, store, logger)
+	server.Config.Handler = NewHandler(port, store, hub, logger)
 	server.Start()
 	t.Cleanup(server.Close)
-	return store, server
+	return store, server, cfg.DatabasePath
 }
 
 func connectTestClient(t *testing.T, server *httptest.Server) *mcp.ClientSession {

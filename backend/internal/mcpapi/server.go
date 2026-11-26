@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"api-inspector/backend/internal/db"
+	"api-inspector/backend/internal/realtime"
 )
 
 const Path = "/mcp"
@@ -23,12 +24,14 @@ type projectsResult struct {
 }
 
 type listLogsInput struct {
-	ProjectSlug  string `json:"projectSlug,omitempty" jsonschema:"Project slug from list_projects. Omit for all projects."`
-	Method       string `json:"method,omitempty" jsonschema:"HTTP method such as GET or POST."`
-	Status       string `json:"status,omitempty" jsonschema:"Exact status as text (e.g. 404) or success or error. Error includes upstream failures."`
-	PathContains string `json:"pathContains,omitempty" jsonschema:"Case-insensitive literal text in the captured path."`
-	Cursor       string `json:"cursor,omitempty" jsonschema:"Next cursor returned by a prior call with the same filters."`
-	Limit        int    `json:"limit,omitempty" jsonschema:"Page size. Defaults to 20 and is capped at 50."`
+	ProjectSlug  string  `json:"projectSlug,omitempty" jsonschema:"Project slug from list_projects. Omit for all projects."`
+	Method       string  `json:"method,omitempty" jsonschema:"HTTP method such as GET or POST."`
+	Status       string  `json:"status,omitempty" jsonschema:"Exact status as text (e.g. 404) or success or error. Error includes upstream failures."`
+	PathContains string  `json:"pathContains,omitempty" jsonschema:"Case-insensitive literal text in the captured path."`
+	Cursor       string  `json:"cursor,omitempty" jsonschema:"Next cursor returned by a prior call with the same filters."`
+	Limit        int     `json:"limit,omitempty" jsonschema:"Page size. Defaults to 20 and is capped at 50."`
+	From         *string `json:"from,omitempty" jsonschema:"Inclusive RFC 3339 capture time."`
+	To           *string `json:"to,omitempty" jsonschema:"Exclusive RFC 3339 capture time."`
 }
 
 type getLogInput struct {
@@ -39,9 +42,9 @@ type getStatsInput struct {
 	ProjectSlug string `json:"projectSlug,omitempty" jsonschema:"Project slug from list_projects. Omit for all projects."`
 }
 
-func NewHandler(port int, store *db.Store, logger *zap.Logger) http.Handler {
+func NewHandler(port int, store *db.Store, hub *realtime.Hub, logger *zap.Logger) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "api-inspector", Version: "1.0.0"}, &mcp.ServerOptions{
-		Instructions: "Inspect API traffic already captured by API Inspector. Use list_projects to find project slugs, list_logs to find capture IDs, then get_log to inspect an exchange. Results contain capture metadata.",
+		Instructions: "Debug captured API traffic. Use list_logs to find failures, compare_logs to compare a working capture, and wait_for_capture with the last known ID to verify a retry. Use get_log_query_params or get_log_exchange when the user explicitly asks for exact query values or the full exchange. Prefer metadata and field paths first. Use get_log_json_value for a field, get_log_body for a single payload, and get_log_headers for headers when needed. Raw values can include credentials.",
 	})
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 
@@ -57,26 +60,22 @@ func NewHandler(port int, store *db.Store, logger *zap.Logger) http.Handler {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "list_logs", Description: "Find recent captured exchanges using project, method, status, and path filters.", Annotations: readOnly,
+		Name: "list_logs", Description: "Find captured exchanges using project, method, status, path, and capture time filters.", Annotations: readOnly,
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input listLogsInput) (*mcp.CallToolResult, db.TrafficLogMetadataPage, error) {
-		status := strings.ToLower(strings.TrimSpace(input.Status))
-		if status != "" && status != "success" && status != "error" {
-			code, err := strconv.Atoi(status)
-			if err != nil || (status != "0" && (len(status) != 3 || code < 100 || code > 999)) {
-				return nil, db.TrafficLogMetadataPage{}, errors.New("status must be a three-digit HTTP code, 0 for no response, success, or error")
-			}
+		filters, err := captureFilters(input.ProjectSlug, input.Method, input.Status, input.PathContains)
+		if err != nil {
+			return nil, db.TrafficLogMetadataPage{}, err
+		}
+		filters.Window, err = parseTimeWindow(input.From, input.To)
+		if err != nil {
+			return nil, db.TrafficLogMetadataPage{}, err
 		}
 		if input.Limit < 0 {
 			return nil, db.TrafficLogMetadataPage{}, errors.New("limit must be zero or greater")
 		}
-		page, err := store.ListTrafficLogMetadata(ctx, db.TrafficLogMetadataFilters{
-			ProjectSlug:  strings.TrimSpace(input.ProjectSlug),
-			Method:       strings.TrimSpace(input.Method),
-			Status:       status,
-			PathContains: strings.TrimSpace(input.PathContains),
-			Cursor:       strings.TrimSpace(input.Cursor),
-			Limit:        input.Limit,
-		})
+		filters.Cursor = strings.TrimSpace(input.Cursor)
+		filters.Limit = input.Limit
+		page, err := store.ListTrafficLogMetadata(ctx, filters)
 		if err != nil {
 			logger.Error("MCP failed to list traffic logs", zap.Error(err))
 			return nil, db.TrafficLogMetadataPage{}, errors.New("failed to list traffic logs")
@@ -113,6 +112,7 @@ func NewHandler(port int, store *db.Store, logger *zap.Logger) http.Handler {
 		return nil, totals, nil
 	})
 
+	registerDebuggingTools(server, readOnly, debuggingTools{store: store, hub: hub, logger: logger})
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -139,6 +139,7 @@ func NewHandler(port int, store *db.Store, logger *zap.Logger) http.Handler {
 				return
 			}
 		}
-		transport.ServeHTTP(w, r)
+		ctx := context.WithValue(r.Context(), httpRequestContextKey{}, r.Context())
+		transport.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

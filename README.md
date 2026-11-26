@@ -84,15 +84,57 @@ In the Codex desktop app, you can also open **Settings → MCP servers**, choose
 **Add server**, and enter `api-inspector` and the URL using **Streamable HTTP**.
 Save and restart the app, then use `/mcp` to check the connection.
 
-Codex can call `list_projects`, `list_logs`, `get_log`, and `get_stats` to inspect
-capture metadata such as paths, response statuses, timings, body sizes, and
-media types. The dashboard is where you can see raw headers, query strings,
-payloads, uploaded files, and upstream error messages.
+| Tool | What it returns |
+| --- | --- |
+| `list_projects` | Project names, slugs, and active status. |
+| `list_logs` | Capture metadata filtered by project, method, status, path text, and optional RFC 3339 `from` and `to` bounds. |
+| `get_log` | One capture's metadata, including body sizes and media types. |
+| `get_stats` | Counts, average latency, and the latest capture time for a project or all traffic. |
+| `get_log_body` | Stored text and capture status for a selected request or response. Follow `nextCursor` for 8 KiB UTF-8 chunks. |
+| `get_log_json_value` | One JSON value at a JSON Pointer. Use an empty pointer for the root. Values over 8 KiB are available through `get_log_body`. |
+| `get_log_headers` | Stored headers and their values from one side. Pass `names` to limit the result to specific headers case-insensitively. Results can contain credentials. |
+| `get_log_query_params` | Exact decoded values for captured query parameters, including repeated and empty values. Pass case-sensitive `names` to select parameters and see which requested names were absent. |
+| `get_log_exchange` | The stored HTTP exchange, including the URL, query values, headers, upload metadata, response status, and both bodies. Follow `nextCursor` and append each chunk to its request or response body in offset order. |
+| `compare_logs` | Status, duration, query name changes, and JSON field paths for a baseline and candidate. The default body side is `response`. Results mark incomplete bodies and omitted changes. |
+| `wait_for_capture` | First matching capture saved after `afterId`, or after the wait begins if no ID is supplied. A timeout returns `outcome: timeout`. The default is 10 seconds and the maximum is 30. |
+| `analyze_traffic` | Counts, error rates, median and p95 latency, and up to three recent failure IDs per method and path for one or two windows. |
+| `validate_log_contract` | Validation of one captured JSON body using an inline OpenAPI 3.0.x or 3.1.x JSON or YAML definition and an operation's method and path template. References resolve within the supplied document. |
 
-Send traffic through the proxy, then try one of these prompts:
+Time windows use inclusive `from` and exclusive `to` with up to nanosecond
+precision. Traffic analysis returns up to 50 routes, ordered by descending
+request count in the main window, then the comparison window, then by method
+and path. An unsampled window has a zero request count and null rates and
+latencies. Error rates are fractions from zero to one, and p95 uses nearest rank.
 
-- “Find the latest failed `POST` in `billing` and compare its status and duration with the latest successful request to the same path.”
-- “I just sent another request through the proxy after changing the handler. Find the new capture and tell me whether its status changed.”
+JSON lookup, comparison, and contract validation analyze captures up to 8 MiB
+per body. Contract validation selects the exact response status, then a status
+range, then the default response, and uses the captured JSON media type to
+select the schema. Supply a self-contained definition within the MCP transport's
+4 MiB request limit. Truncated, binary, and unavailable captures are reported
+separately from comparison matches and validation successes.
+
+Use the query and exchange tools when you explicitly want the stored values,
+which can include tokens and credentials. Each exchange page returns up to
+8 KiB of text per body. The query values come from the captured inbound
+request, and the stored URL is the upstream URL assembled by the proxy. Binary
+bodies are described by their capture metadata. For a truncated text body,
+the tools return the stored UTF-8 text and identify any incomplete trailing
+character. Uploads are represented by their metadata.
+
+Try these prompts in Codex:
+
+- “Show the captured query parameters for capture `<id>`, including their exact values.”
+- “Show the full captured exchange for `<id>`, including the request URL, query parameters, request and response headers, HTTP status, and both bodies. Follow all continuation cursors.”
+
+After sending requests through the proxy, try this workflow in Codex:
+
+1. “Find the latest failed `POST` in `billing` and the latest successful call to
+   the same path. Use the successful capture as the baseline and compare the
+   response status, duration, and JSON field changes.”
+2. “Show me the failed capture's response body.” Codex can use
+   `get_log_body` or fetch a specific field with `get_log_json_value`.
+3. “I’m retrying through the proxy. Use the failed capture ID as `afterId`,
+   wait for the next matching request, and tell me whether the fix worked.”
 
 ## Release Build
 

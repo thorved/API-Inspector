@@ -50,7 +50,7 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 
 	router := handlers.NewRouter(cfg, logger, store, proxyService, hub, watchManager)
-	mcpHandler := mcpapi.NewHandler(cfg.Port, store, logger)
+	mcpHandler := mcpapi.NewHandler(cfg.Port, store, hub, logger)
 
 	server := &http.Server{
 		Addr: cfg.Address,
