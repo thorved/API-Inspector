@@ -536,15 +536,15 @@
     transform 140ms ease;
 }
 
-.iconButton:hover,
-.dangerIconButton:hover {
-  transform: translateY(-1px);
-}
-
 .dangerIconButton {
   border-color: #fecaca;
   background: #fff1f2;
   color: #be123c;
+}
+
+.iconButton:hover,
+.dangerIconButton:hover {
+  transform: translateY(-1px);
 }
 
 .statusPill {
@@ -717,7 +717,11 @@
   height: 16rem;
   width: 16rem;
   border-radius: 999px;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.16), transparent 70%);
+  background: radial-gradient(
+    circle,
+    rgba(59, 130, 246, 0.16),
+    transparent 70%
+  );
   pointer-events: none;
 }
 

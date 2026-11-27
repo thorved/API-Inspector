@@ -7,7 +7,7 @@ RUN bun install --frozen-lockfile
 COPY frontend/ ./
 RUN bun run build
 
-FROM golang:1.25 AS backend-builder
+FROM golang:1.27.4-bookworm AS backend-builder
 WORKDIR /app/backend
 
 COPY backend/go.mod backend/go.sum ./

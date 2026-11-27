@@ -58,10 +58,7 @@ export function UploadedFilesPanel({
       <SectionLabel title="Uploaded files" />
       <div className="mt-3 grid gap-3">
         {files.map((file, index) => (
-          <div
-            className={styles.uploadedFileCard}
-            key={`${file.fieldName}-${file.fileName}-${index}`}
-          >
+          <div className={styles.uploadedFileCard} key={file.savedPath}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div
